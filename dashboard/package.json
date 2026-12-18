@@ -1,9 +1,9 @@
 {
   "name": "hausmeister-card",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
-  "description": "Lovelace-Karte für die Hausmeister-Integration (React + Vite)",
+  "description": "Lovelace-Karte f\u00fcr die Hausmeister-Integration (React + Vite)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

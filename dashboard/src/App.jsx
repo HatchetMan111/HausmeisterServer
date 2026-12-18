@@ -8,6 +8,7 @@ const STATUS = {
   warnung: { color: "#ff9800", label: "Warnung" },
   normal: { color: "#4caf50", label: "Normal" },
   sammelt: { color: "#90a4ae", label: "Sammelt Daten" },
+  unbekannt: { color: "#90a4ae", label: "Nicht verfügbar" },
 };
 
 const ICON_KEYWORDS = [
@@ -41,8 +42,35 @@ const isInsightSensor = (state) =>
 function statusOf(state) {
   if (state.state === "kritisch") return "kritisch";
   if (state.state === "warnung") return "warnung";
+  if (state.state === "unavailable" || state.state === "unknown") return "unbekannt";
   if ((state.attributes?.nachricht ?? "").includes("sammelt")) return "sammelt";
   return "normal";
+}
+
+/** Trend-Entität zu einer Status-Entität ableiten (alte und neue IDs). */
+function trendEntityId(entityId) {
+  for (const suffix of ["_status", "_insight"]) {
+    if (entityId.endsWith(suffix)) {
+      return entityId.slice(0, -suffix.length) + "_trend";
+    }
+  }
+  return null;
+}
+
+function readTrend(hass, state) {
+  // Bevorzugt das Attribut (unabhängig vom Entity-Namen), sonst Entity-Lookup.
+  const attr = state.attributes?.trend_pro_tag;
+  if (attr !== undefined && attr !== null && attr !== "") {
+    const n = parseFloat(attr);
+    if (Number.isFinite(n)) return n;
+  }
+  const trendId = trendEntityId(state.entity_id);
+  const trendState = trendId ? hass.states[trendId] : null;
+  if (!trendState || trendState.state === "unknown" || trendState.state === "unavailable") {
+    return null;
+  }
+  const t = parseFloat(trendState.state);
+  return Number.isFinite(t) ? t : null;
 }
 
 function collectInsights(hass, config) {
@@ -55,8 +83,7 @@ function collectInsights(hass, config) {
   }
   return list.filter(isInsightSensor).map((state) => {
     const status = statusOf(state);
-    const trendState = hass.states[state.entity_id.replace("_insight", "_trend")];
-    const trend = trendState ? parseFloat(trendState.state) : NaN;
+    const trend = readTrend(hass, state);
     let daysAnomalous = 0;
     const since = state.attributes?.anomalie_seit;
     if (since) daysAnomalous = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 86400000));
@@ -65,13 +92,13 @@ function collectInsights(hass, config) {
       status,
       deviation: state.attributes?.abweichung_prozent,
       zScore: state.attributes?.z_score,
-      trend: Number.isFinite(trend) ? trend : null,
+      trend,
       daysAnomalous,
     };
   });
 }
 
-const STATUS_ORDER = { kritisch: 0, warnung: 1, sammelt: 2, normal: 3 };
+const STATUS_ORDER = { kritisch: 0, warnung: 1, unbekannt: 2, sammelt: 3, normal: 4 };
 
 /* ------------------------------------------------------------------ */
 /* UI                                                                  */
@@ -89,7 +116,9 @@ function SensorCard({ item, onMoreInfo }) {
   const { entity, status, deviation, zScore, trend, daysAnomalous } = item;
   const meta = STATUS[status];
   const rawName = entity.attributes?.friendly_name ?? entity.entity_id;
-  const name = rawName.replace(/^Hausmeister\s+/, "");
+  const name = rawName
+    .replace(/^Hausmeister\s+/, "")
+    .replace(/\s+Status$/, "");
   const message = entity.attributes?.nachricht ?? "";
   const icon = pickIcon(entity);
 
@@ -119,7 +148,7 @@ function SensorCard({ item, onMoreInfo }) {
             {trend > 0.05 ? "↗" : trend < -0.05 ? "↘" : "→"} {Math.abs(trend).toFixed(1)} %/Tag
           </Chip>
         )}
-        {status === "kritisch" && daysAnomalous > 0 && (
+        {(status === "kritisch" || status === "warnung") && daysAnomalous > 0 && (
           <Chip color={meta.color} title="Anomalie besteht seit">
             seit {daysAnomalous} T.
           </Chip>
@@ -140,7 +169,7 @@ export default function App({ hass, config, onMoreInfo }) {
       a.entity.entity_id.localeCompare(b.entity.entity_id)
   );
 
-  const counts = { kritisch: 0, warnung: 0, normal: 0, sammelt: 0 };
+  const counts = { kritisch: 0, warnung: 0, normal: 0, sammelt: 0, unbekannt: 0 };
   for (const item of items) counts[item.status]++;
 
   return (
@@ -169,6 +198,11 @@ export default function App({ hass, config, onMoreInfo }) {
             {counts.sammelt > 0 && (
               <span className="hm-pill" style={{ color: STATUS.sammelt.color }}>
                 ● {counts.sammelt}
+              </span>
+            )}
+            {counts.unbekannt > 0 && (
+              <span className="hm-pill" style={{ color: STATUS.unbekannt.color }}>
+                ● {counts.unbekannt}
               </span>
             )}
           </span>

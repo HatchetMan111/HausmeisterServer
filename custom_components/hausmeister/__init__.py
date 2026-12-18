@@ -64,7 +64,10 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
         return
 
     url = _card_url()
-    mode = getattr(lovelace, "mode", None)
+    # LovelaceData heißt je nach HA-Version resource_mode bzw. mode.
+    mode = getattr(lovelace, "resource_mode", None)
+    if mode is None:
+        mode = getattr(lovelace, "mode", None)
     mode_value = getattr(mode, "value", mode)
 
     if mode_value == "yaml":
@@ -78,7 +81,11 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
 
     try:
         resources = lovelace.resources
-        if not getattr(resources, "loaded", True):
+        # Storage-Collection ist lazy: async_get_info() lädt sie zuverlässig
+        # (async_load() allein setzt das loaded-Flag nicht).
+        if hasattr(resources, "async_get_info"):
+            await resources.async_get_info()
+        elif not getattr(resources, "loaded", True):
             await resources.async_load()
         if any(item.get("url") == url for item in resources.async_items()):
             return  # schon registriert (HACS-Update oder Neustart)
@@ -100,11 +107,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: HausmeisterConfigEntry)
     """Entladen der Integration."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        if coordinator is not None:
+            await coordinator.async_shutdown()
     return unload_ok
 
 
 async def _update_listener(hass: HomeAssistant, entry: HausmeisterConfigEntry) -> None:
     """Optionsänderungen live übernehmen statt neu zu laden (Baseline bleibt)."""
-    coordinator: HausmeisterCoordinator = hass.data[DOMAIN][entry.entry_id]
-    await coordinator.async_apply_options(entry)
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is not None:
+        await coordinator.async_apply_options(entry)

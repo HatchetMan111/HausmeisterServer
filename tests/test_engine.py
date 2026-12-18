@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "hausmeister"))
 
-from engine import HausmeisterEngine  # noqa: E402
+from engine import HausmeisterEngine, storage_caps  # noqa: E402
 
 NOW = datetime(2026, 11, 11, 8, 0, 0)
 
@@ -126,8 +126,40 @@ class PersistenzTest(unittest.TestCase):
         engine.import_memory({"version": 1, "sensors": {"s": {"baseline": {"9": ["x", 1.0], "10": [1.0, 2.0]}}}})
         engine.import_memory({"kaputt": True})
         engine.import_memory(None)
-        self.assertEqual(len(engine.memory["s"].baseline_by_hour[9]), 0)   # schlechte Stunde: übersprungen
+        engine.import_memory({"version": 1, "sensors": "kaputt"})
+        # Ungültiger Einzelwert wird übersprungen, gültige Werte derselben Stunde bleiben.
+        self.assertEqual(len(engine.memory["s"].baseline_by_hour[9]), 1)
         self.assertEqual(len(engine.memory["s"].baseline_by_hour[10]), 2)  # gute Stunde: übernommen
+
+    def test_import_ignoriert_unbekannte_store_version(self):
+        engine = HausmeisterEngine()
+        engine.import_memory({"version": 2, "sensors": {"s": {"baseline": {"9": [1.0]}}}})
+        self.assertNotIn("s", engine.memory)
+
+    def test_import_robust_gegen_falsche_typen_und_nan(self):
+        engine = HausmeisterEngine()
+        engine.import_memory(
+            {
+                "version": 1,
+                "sensors": {
+                    "sensor.a": "kaputt",
+                    "sensor.b": {"baseline": "kaputt", "streak_start": 123},
+                    "sensor.c": {
+                        "baseline": {
+                            "8": ["x", None, float("nan"), float("inf"), 21.0, "22.5"],
+                            "99": [1.0],
+                            "foo": [1.0],
+                        },
+                        "streak_start": "2026-11-11T08:00:00Z",
+                    },
+                },
+            }
+        )
+        self.assertNotIn("sensor.a", engine.memory)
+        self.assertEqual(len(engine.memory["sensor.b"].baseline_by_hour[8]), 0)
+        self.assertEqual(len(engine.memory["sensor.c"].baseline_by_hour[8]), 2)
+        self.assertIsNotNone(engine.memory["sensor.c"].anomaly_streak_start)
+        self.assertIsNotNone(engine.memory["sensor.c"].anomaly_streak_start.tzinfo)
 
     def test_streak_start_isoformat_roundtrip(self):
         engine = HausmeisterEngine()
@@ -142,6 +174,40 @@ class KapazitaetTest(unittest.TestCase):
         engine = HausmeisterEngine(max_baseline_samples=8)
         feed(engine, "sensor.kap", [21.0 + (i % 3) * 0.1 for i in range(40)])
         self.assertEqual(len(engine.memory["sensor.kap"].baseline_by_hour[8]), 8)
+
+    def test_storage_caps_folgen_intervall_und_tagen(self):
+        self.assertEqual(storage_caps(300, 14), (168, 2016))
+        self.assertEqual(storage_caps(30, 14), (1680, 20160))
+        self.assertEqual(storage_caps(3600, 14), (14, 168))
+        self.assertEqual(storage_caps(300, 30), (360, 2016))
+        self.assertEqual(storage_caps(90000, 1), (8, 48))
+
+    def test_resize_kuerzt_und_erhaelt_buckets(self):
+        engine = HausmeisterEngine(max_baseline_samples=50, trend_samples=100)
+        feed(engine, "sensor.kap", [21.0 + (i % 3) * 0.1 for i in range(40)])
+        self.assertEqual(len(engine.memory["sensor.kap"].samples), 40)
+
+        engine.resize(max_baseline_samples=5, trend_samples=10)
+        mem = engine.memory["sensor.kap"]
+        self.assertEqual(len(mem.baseline_by_hour[8]), 5)
+        self.assertEqual(len(mem.samples), 10)
+        self.assertEqual(len(mem.baseline_by_hour), 24)  # alle Stunden-Buckets bleiben
+
+        engine.resize(max_baseline_samples=12, trend_samples=30)
+        self.assertEqual(engine.max_baseline_samples, 12)
+        self.assertEqual(engine.trend_samples, 30)
+        self.assertEqual(len(mem.baseline_by_hour[8]), 5)  # Wachsen verliert nichts
+
+    def test_nicht_finite_werte_vergiften_speicher_nicht(self):
+        engine = HausmeisterEngine()
+        insight = engine.analyze("sensor.nan", float("nan"), NOW)
+        self.assertIn("Ungültig", insight.message)
+        self.assertNotIn("sensor.nan", engine.memory)
+        insight = engine.analyze("sensor.nan", float("inf"), NOW)
+        self.assertIn("Ungültig", insight.message)
+        self.assertNotIn("sensor.nan", engine.memory)
+        insight = engine.analyze("sensor.nan", 21.0, NOW)
+        self.assertIn("sammelt", insight.message)
 
 
 if __name__ == "__main__":

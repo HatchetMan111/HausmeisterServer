@@ -49,56 +49,59 @@ const insight = (name, state, nachricht, extra = {}) => ({
 });
 
 const MOCK_STATES = {
-  "sensor.luftfeuchtigkeit_keller_insight": insight(
+  "sensor.hausmeister_luftfeuchtigkeit_keller_status": insight(
     "Hausmeister Luftfeuchtigkeit Keller Status",
     "kritisch",
     "Die Luftfeuchtigkeit (Luftfeuchtigkeit Keller) ist seit 6 Tagen ungewöhnlich hoch (+23 %). Mögliche Ursache: Lüftungsverhalten, Wassereintritt oder defekter Trockner.",
-    { abweichung_prozent: 23.0, z_score: 3.4, anomalie_seit: iso(6) }
+    { abweichung_prozent: 23.0, z_score: 3.4, trend_pro_tag: 1.8, anomalie_seit: iso(6) }
   ),
-  "sensor.luftfeuchtigkeit_keller_trend": {
+  "sensor.hausmeister_luftfeuchtigkeit_keller_trend": {
     state: "1.8",
     attributes: { friendly_name: "Hausmeister Luftfeuchtigkeit Keller Trend" },
   },
-  "sensor.gefrierschrank_energie_insight": insight(
+  "sensor.hausmeister_gefrierschrank_energie_status": insight(
     "Hausmeister Gefrierschrank Energie Status",
     "warnung",
     "Gefrierschrank Energie verbraucht 18 % mehr Energie als üblich. Gerät prüfen (Filter, Dichtung, Alter).",
-    { abweichung_prozent: 18.2, z_score: 2.6, anomalie_seit: iso(3) }
+    { abweichung_prozent: 18.2, z_score: 2.6, trend_pro_tag: 0.9, anomalie_seit: iso(3) }
   ),
-  "sensor.gefrierschrank_energie_trend": {
+  "sensor.hausmeister_gefrierschrank_energie_trend": {
     state: "0.9",
     attributes: { friendly_name: "Hausmeister Gefrierschrank Energie Trend" },
   },
-  "sensor.waschmaschine_energie_insight": insight(
+  "sensor.hausmeister_waschmaschine_energie_status": insight(
     "Hausmeister Waschmaschine Energie Status",
     "warnung",
     "Waschmaschine Energie verbraucht 9 % mehr Energie als üblich. Gerät prüfen (Filter, Dichtung, Alter).",
     { abweichung_prozent: 9.1, z_score: 2.2, anomalie_seit: iso(1) }
   ),
-  "sensor.waschmaschine_energie_trend": {
+  // Kein trend_pro_tag: Karte muss den Trend über die _trend-Entität finden.
+  "sensor.hausmeister_waschmaschine_energie_trend": {
     state: "0.2",
     attributes: { friendly_name: "Hausmeister Waschmaschine Energie Trend" },
   },
-  "sensor.wohnzimmer_temperatur_insight": insight(
+  "sensor.hausmeister_wohnzimmer_temperatur_status": insight(
     "Hausmeister Wohnzimmer Temperatur Status",
     "normal",
     "Alles im grünen Bereich.",
-    { abweichung_prozent: -1.4, z_score: 0.3 }
+    { abweichung_prozent: -1.4, z_score: 0.3, trend_pro_tag: -0.1 }
   ),
-  "sensor.wohnzimmer_temperatur_trend": {
+  "sensor.hausmeister_wohnzimmer_temperatur_trend": {
     state: "-0.1",
     attributes: { friendly_name: "Hausmeister Wohnzimmer Temperatur Trend" },
   },
-  "sensor.heizung_vorlauf_insight": insight(
+  "sensor.hausmeister_heizung_vorlauf_status": insight(
     "Hausmeister Heizung Vorlauf Status",
     "normal",
     "Hausmeister sammelt noch Basisdaten…",
-    { abweichung_prozent: 0.0, z_score: 0.0 }
+    { abweichung_prozent: 0.0, z_score: 0.0, trend_pro_tag: 0.0 }
   ),
-  "sensor.heizung_vorlauf_trend": {
-    state: "0.0",
-    attributes: { friendly_name: "Hausmeister Heizung Vorlauf Trend" },
-  },
+  "sensor.hausmeister_heizung_ruecklauf_status": insight(
+    "Hausmeister Heizung Rücklauf Status",
+    "unknown",
+    "Sensor nicht verfügbar.",
+    { abweichung_prozent: null, z_score: null, trend_pro_tag: null }
+  ),
 };
 
 const mockHass = { states: MOCK_STATES };
@@ -117,9 +120,9 @@ customElements.whenDefined("hausmeister-card").then(() => {
   card2.setConfig({
     title: "Keller & Geräte",
     entities: [
-      "sensor.luftfeuchtigkeit_keller_insight",
-      "sensor.gefrierschrank_energie_insight",
-      "sensor.waschmaschine_energie_insight",
+      "sensor.hausmeister_luftfeuchtigkeit_keller_status",
+      "sensor.hausmeister_gefrierschrank_energie_status",
+      "sensor.hausmeister_waschmaschine_energie_status",
     ],
   });
   card2.hass = mockHass;

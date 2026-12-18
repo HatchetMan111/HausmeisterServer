@@ -28,6 +28,9 @@
           "update_interval": "Analyse-Intervall (Sekunden)"
         }
       }
+    },
+    "error": {
+      "no_sensors": "Bitte mindestens einen Sensor auswählen."
     }
   }
 }

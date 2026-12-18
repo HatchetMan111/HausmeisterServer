@@ -14,12 +14,20 @@ Der Hausmeister überwacht deine bestehenden Sensoren und erzeugt daraus
 - **Baseline pro Tageszeit** — lernt das normale Verhalten jedes Sensors je Stunde
 - **Z-Score-Anomalien** mit Warn- und Kritisch-Stufe (Empfindlichkeit einstellbar)
 - **7-Tage-Trend** in % pro Tag (lineare Regression)
-- **Persistente Baseline** — überlebt Home-Assistant-Neustarts (`.storage`)
-- **Live-Optionen** — Änderungen im Options-Dialog greifen sofort, ohne Reload
-  (die gelernte Baseline geht dabei **nicht** verloren)
+- **Persistente Baseline** — überlebt Home-Assistant-Neustarts (`.storage`);
+  wird beim Entladen und beim HA-Stop sofort gesichert
+- **Live-Optionen** — Empfindlichkeit, Baseline-Zeitraum und Intervall greifen
+  sofort, ohne Reload (die gelernte Baseline geht dabei **nicht** verloren).
+  Wird die Sensor-Liste geändert, werden die Entitäten automatisch neu
+  aufgebaut — die Baseline bleibt ebenfalls erhalten
 - **Feste Baseline-Kapazität** — der Baseline-Zeitraum (Tage) stimmt unabhängig
-  vom Analyse-Intervall
+  vom Analyse-Intervall und wird bei Intervall-Änderungen live angepasst
 - **Dashboard-Karte** (React + Vite) siehe unten
+
+## Voraussetzungen
+
+- Home Assistant **2024.11** oder neuer
+- HACS (für die Installation)
 
 ## Installation (via HACS)
 
@@ -31,13 +39,14 @@ Der Hausmeister überwacht deine bestehenden Sensoren und erzeugt daraus
 
 ## Sensoren
 
-Pro überwachtem Sensor entstehen drei Entitäten unter dem Device **Hausmeister**:
+Pro überwachtem Sensor entstehen drei Entitäten unter dem Device **Hausmeister**
+(`<name>` ist der Slug des Quell-Sensors, z. B. `luftfeuchtigkeit_keller`):
 
 | Entität | Inhalt |
 |---|---|
-| `… Status` | `normal` / `warnung` / `kritisch` + Attribute `nachricht`, `abweichung_prozent`, `z_score`, `anomalie_seit` |
-| `… Abweichung` | Abweichung von der Baseline in % |
-| `… Trend` | 7-Tage-Trend in % pro Tag |
+| `sensor.hausmeister_<name>_status` | `normal` / `warnung` / `kritisch` + Attribute `nachricht`, `abweichung_prozent`, `z_score`, `trend_pro_tag`, `anomalie_seit` |
+| `sensor.hausmeister_<name>_abweichung` | Abweichung von der Baseline in % |
+| `sensor.hausmeister_<name>_trend` | 7-Tage-Trend in % pro Tag |
 
 ## Optionen
 
@@ -53,7 +62,9 @@ Alle Optionen sind später über ⚙️ → **Hausmeister konfigurieren** änder
 ## Dashboard-Karte (ab v0.3.0 automatisch dabei)
 
 Die Karte zeigt alle Insights auf einen Blick: Status-Badges, Klartext-Meldung,
-Abweichung, Trend und Anomalie-Dauer — kritische Sensoren zuerst.
+Abweichung, Trend und Anomalie-Dauer — kritische Sensoren zuerst. Nicht
+verfügbare Sensoren werden grau als „Nicht verfügbar" dargestellt; der Trend
+kommt aus dem Attribut `trend_pro_tag` (Fallback: passende `_trend`-Entität).
 
 **Plug & Play:** Die Card wird mit der Integration installiert und beim
 Einrichten automatisch als Lovelace-Ressource registriert — kein Kopieren,
@@ -92,12 +103,14 @@ npm run dev
 
 ## Funktionsweise
 
-Die Engine lernt eine **Baseline pro Stunde** (Standard: 14 Tage) und erkennt
-Abweichungen per Z-Score. Sonderfall **konstante Sensoren** (Streuung 0): jede
-Änderung zählt als Anomalie — ohne diesen Fallback bliebe der Z-Score für immer 0.
-Zusätzlich wird ein **7-Tage-Trend** per linearer Regression berechnet. Die
-Baseline wird regelmäßig in den HA-Store geschrieben (30 s Debounce) und beim
-Start wieder geladen; der Trend baut sich aus den laufenden Updates neu auf.
+Die Engine lernt eine **Baseline pro lokaler Stunde** (Standard: 14 Tage) und
+erkennt Abweichungen per Z-Score. Sonderfall **konstante Sensoren** (Streuung 0):
+jede Änderung zählt als Anomalie — ohne diesen Fallback bliebe der Z-Score für
+immer 0. Zusätzlich wird ein **7-Tage-Trend** per linearer Regression berechnet.
+Die Baseline wird regelmäßig in den HA-Store geschrieben (30 s Debounce) und
+beim Start wieder geladen; der Trend baut sich aus den laufenden Updates neu
+auf. Nicht-numerische, `NaN`/`unendliche` oder `unknown`/`unavailable`-Werte
+werden ignoriert und verfälschen die Baseline nicht.
 
 ## Entwicklung
 

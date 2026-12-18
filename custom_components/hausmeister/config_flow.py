@@ -78,12 +78,17 @@ class HausmeisterOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            if not user_input.get(CONF_WATCHED_SENSORS):
+                errors["base"] = "no_sensors"
+            else:
+                return self.async_create_entry(title="", data=user_input)
 
         entry = self.config_entry
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=vol.Schema(
                 {
                     vol.Required(

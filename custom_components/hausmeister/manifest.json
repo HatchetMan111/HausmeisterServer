@@ -1,7 +1,7 @@
 {
   "domain": "hausmeister",
   "name": "Hausmeister",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "codeowners": [
     "@HatchetMan111"
   ],
@@ -9,9 +9,13 @@
   "documentation": "https://github.com/HatchetMan111/HausmeisterServer",
   "issue_tracker": "https://github.com/HatchetMan111/HausmeisterServer/issues",
   "iot_class": "calculated",
+  "integration_type": "service",
   "requirements": [],
   "dependencies": [
     "http"
+  ],
+  "after_dependencies": [
+    "lovelace"
   ],
   "loggers": [
     "custom_components.hausmeister"

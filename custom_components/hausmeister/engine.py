@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import statistics
 from collections import deque
 from dataclasses import dataclass, field
@@ -16,6 +17,19 @@ DEFAULT_TREND_SAMPLES = 2016
 
 _POWER_KEYWORDS = ("power", "energy", "strom", "energie", "verbrauch", "watt")
 _HUMIDITY_KEYWORDS = ("humidity", "feucht")
+
+
+def storage_caps(interval_seconds: int, baseline_days: int) -> tuple[int, int]:
+    """Speicher-Kapazitäten aus Analyse-Intervall und Baseline-Zeitraum ableiten.
+
+    Gibt (max. Samples pro Stunden-Bucket, max. Samples für den 7-Tage-Trend)
+    zurück. Beide Kapazitäten wachsen mit kürzerem Intervall, damit der
+    Baseline-Zeitraum unabhängig vom Intervall konstant bleibt.
+    """
+    interval = max(1, int(interval_seconds))
+    days = max(1, int(baseline_days))
+    per_hour = max(1, 3600 // interval)
+    return max(8, per_hour * days), max(48, (7 * 86400) // interval)
 
 
 @dataclass
@@ -68,11 +82,36 @@ class HausmeisterEngine:
             mem = SensorMemory()
             mem.samples = deque(mem.samples, maxlen=self.trend_samples)
             mem.baseline_by_hour = {
-                h: deque(b, maxlen=self.max_baseline_samples)
-                for h, b in mem.baseline_by_hour.items()
+                h: deque(mem.baseline_by_hour.get(h, ()), maxlen=self.max_baseline_samples)
+                for h in range(24)
             }
             self.memory[entity_id] = mem
         return self.memory[entity_id]
+
+    def resize(
+        self,
+        max_baseline_samples: int | None = None,
+        trend_samples: int | None = None,
+    ) -> None:
+        """Kapazitäten ändern, ohne gelernte Daten zu verlieren.
+
+        Kürzere Kapazitäten schneiden die ältesten Werte ab (deque-Semantik),
+        längere lassen die vorhandenen Werte unangetastet.
+        """
+        if max_baseline_samples is not None:
+            self.max_baseline_samples = max(1, int(max_baseline_samples))
+            for mem in self.memory.values():
+                mem.baseline_by_hour = {
+                    h: deque(
+                        mem.baseline_by_hour.get(h, ()),
+                        maxlen=self.max_baseline_samples,
+                    )
+                    for h in range(24)
+                }
+        if trend_samples is not None:
+            self.trend_samples = max(1, int(trend_samples))
+            for mem in self.memory.values():
+                mem.samples = deque(mem.samples, maxlen=self.trend_samples)
 
     def analyze(
         self,
@@ -82,6 +121,10 @@ class HausmeisterEngine:
         friendly_name: str = "",
         unit: str = "",
     ) -> Insight:
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            return Insight(message="Ungültiger Messwert — wird ignoriert.")
+        value = float(value)
+
         mem = self._get_memory(entity_id)
         mem.samples.append((now, value))
         bucket = mem.baseline_by_hour[now.hour]
@@ -192,10 +235,11 @@ class HausmeisterEngine:
         sensors: dict[str, dict] = {}
         for entity_id, mem in self.memory.items():
             baseline = {
-                str(hour): [float(v) for v in bucket]
+                str(hour): [float(v) for v in bucket if math.isfinite(float(v))]
                 for hour, bucket in mem.baseline_by_hour.items()
                 if len(bucket)
             }
+            baseline = {hour: values for hour, values in baseline.items() if values}
             if not baseline and mem.anomaly_streak_start is None:
                 continue
             sensors[entity_id] = {
@@ -210,20 +254,45 @@ class HausmeisterEngine:
 
     def import_memory(self, data: dict) -> None:
         """Lädt eine zuvor exportierte Baseline zurück."""
-        if not isinstance(data, dict) or "sensors" not in data:
+        if not isinstance(data, dict):
             return
-        for entity_id, payload in data["sensors"].items():
+        if data.get("version", 1) != 1:
+            _LOGGER.warning(
+                "Unbekannte Hausmeister-Store-Version %s — Baseline ignoriert",
+                data.get("version"),
+            )
+            return
+        sensors = data.get("sensors")
+        if not isinstance(sensors, dict):
+            return
+        for entity_id, payload in sensors.items():
+            if not isinstance(entity_id, str) or not isinstance(payload, dict):
+                continue
             mem = self._get_memory(entity_id)
-            for hour, values in (payload.get("baseline") or {}).items():
-                try:
-                    h = int(hour)
-                    if 0 <= h <= 23:
-                        mem.baseline_by_hour[h].extend(float(v) for v in values)
-                except (TypeError, ValueError):
-                    _LOGGER.warning("Baseline für %s (Stunde %s) übersprungen", entity_id, hour)
+            baseline = payload.get("baseline")
+            if isinstance(baseline, dict):
+                for hour, values in baseline.items():
+                    try:
+                        h = int(hour)
+                    except (TypeError, ValueError):
+                        continue
+                    if not 0 <= h <= 23 or not isinstance(values, (list, tuple)):
+                        continue
+                    parsed: list[float] = []
+                    for raw in values:
+                        try:
+                            number = float(raw)
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(number):
+                            parsed.append(number)
+                    if parsed:
+                        mem.baseline_by_hour[h].extend(parsed)
             streak = payload.get("streak_start")
-            if streak:
+            if isinstance(streak, str):
                 try:
-                    mem.anomaly_streak_start = datetime.fromisoformat(streak)
+                    mem.anomaly_streak_start = datetime.fromisoformat(
+                        streak.replace("Z", "+00:00")
+                    )
                 except ValueError:
                     pass

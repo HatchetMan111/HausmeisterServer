@@ -52,7 +52,9 @@ class HausmeisterBaseSensor(CoordinatorEntity[HausmeisterCoordinator], SensorEnt
         state = coordinator.hass.states.get(source_entity)
         if state and state.attributes.get("friendly_name"):
             friendly = state.attributes["friendly_name"]
-        self._attr_name = f"Hausmeister {friendly} {SUFFIX_LABELS[suffix]}"
+        # has_entity_name=True: HA stellt den Gerätenamen („Hausmeister") voran.
+        # Ohne „Hausmeister"-Präfix hier — sonst „Hausmeister Hausmeister …".
+        self._attr_name = f"{friendly} {SUFFIX_LABELS[suffix]}"
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -64,7 +66,7 @@ class HausmeisterBaseSensor(CoordinatorEntity[HausmeisterCoordinator], SensorEnt
 
     @property
     def insight(self):
-        return self.coordinator.data.get(self.source_entity)
+        return (self.coordinator.data or {}).get(self.source_entity)
 
 
 class HausmeisterInsightSensor(HausmeisterBaseSensor):
@@ -80,11 +82,18 @@ class HausmeisterInsightSensor(HausmeisterBaseSensor):
     @property
     def extra_state_attributes(self):
         if not self.insight:
-            return {}
+            return {
+                "nachricht": "Sensor nicht verfügbar.",
+                "abweichung_prozent": None,
+                "z_score": None,
+                "trend_pro_tag": None,
+                "anomalie_seit": None,
+            }
         return {
             "nachricht": self.insight.message,
             "abweichung_prozent": self.insight.deviation_pct,
             "z_score": self.insight.z_score,
+            "trend_pro_tag": self.insight.trend_pct_per_day,
             "anomalie_seit": (
                 self.insight.anomaly_since.isoformat()
                 if self.insight.anomaly_since
